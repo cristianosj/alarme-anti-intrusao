@@ -17,15 +17,13 @@ String tagsMestres[qtdTags] = {
 // --- CONFIGURAÇÃO DO BLUETOOTH ---
 SoftwareSerial BT(6, 7); // RX, TX
 
-// Sensores
+// Sensores Ativos
 const int trigPin = 9;
 const int echoPin = 8;   
-const int pinoPIR = A4;  // Fio Preto do Infravermelho aqui
 const int pinoMag = A3;  
 
 // Saídas
 const int ledVerde = 2;
-const int ledLaranja = 3;
 const int ledVermelho = 4;
 const int buzzer = 5;
 
@@ -35,16 +33,24 @@ String dataAtual = "30/06/26";
 
 unsigned long anteriorMillis = 0;
 unsigned long logAproximacao = 0;
-unsigned long timerLaranja = 0;
 unsigned long ultimoSinalBT = 0;
+
+// Variáveis de Controle dos Sensores
+bool usarUltrassonico = true;
+bool usarMagnetico = true;
+
+// Variáveis de Controle do Buzzer Cíclico
+unsigned long tempoInicioDisparo = 0;
+int cicloBuzzer = 0; 
+bool buzzerSilenciadoDefinitivo = false;
 
 bool armado = false;
 bool disparado = false;
 bool buscandoConexao = true;
+bool dispararMenu = false; // Trava anti-duplicação por estado
 
-// --- PROTÓTIPOS DAS FUNÇÕES (Garante que o compilador ache as funções independente da ordem) ---
-void apagarLEDs();
-void armarSistema(String origem);
+// --- PROTÓTIPOS DAS FUNÇÕES ---
+void armarSistema(String origem, bool ultra, bool mag);
 void desarmarSistema(String origem);
 void dispararAlarme(String motivo);
 void atualizarRelogio();
@@ -54,30 +60,32 @@ void enviarMenuBluetooth();
 void verificarConexaoBluetooth();
 void lerBluetooth();
 void verificarRFID();
+void gerenciarBuzzerCiclico();
 
 void setup() {
   Serial.begin(115200);
   BT.begin(9600);
 
-  // Inicializa barramento SPI nativo e o leitor RFID
   SPI.begin();
   rfid.PCD_Init();
   rfid.PCD_SetAntennaGain(rfid.RxGain_max); 
 
   pinMode(trigPin, OUTPUT);
-  pinMode(echoPin, INPUT);
-
-  pinMode(pinoPIR, INPUT);        // Sensor Infravermelho Ativado
-  pinMode(pinoMag, INPUT_PULLUP); // Sensor Magnético Ativado
+  pinMode(echoPin, INPUT);     
+  pinMode(pinoMag, INPUT_PULLUP); 
 
   pinMode(ledVerde, OUTPUT);
-  pinMode(ledLaranja, OUTPUT);
   pinMode(ledVermelho, OUTPUT);
   pinMode(buzzer, OUTPUT); 
 
-  apagarLEDs();
+  // --- TRAVA DE SEGURANÇA CONTRA OS BOTÕES DA PHOTOSHIELD ---
+  pinMode(A0, OUTPUT); digitalWrite(A0, LOW);
+  pinMode(A1, OUTPUT); digitalWrite(A1, LOW);
+  pinMode(A2, OUTPUT); digitalWrite(A2, LOW);
 
-  Serial.println("Sistema Iniciado - TODOS OS SENSORES ATIVOS");
+  digitalWrite(ledVerde, LOW);
+  digitalWrite(ledVermelho, LOW);
+  Serial.println("Sistema Iniciado - Controle de Fluxo Ativado");
 }
 
 void loop() {
@@ -86,14 +94,16 @@ void loop() {
   lerBluetooth();
   verificarRFID(); 
 
+  // Executa o envio do menu apenas se a bandeira foi levantada e abaixa ela logo em seguida
+  if (dispararMenu) {
+    enviarMenuBluetooth();
+    dispararMenu = false; 
+  }
+
   // Se o sistema estiver desarmado
   if (!armado) {
     digitalWrite(ledVerde, LOW);
     digitalWrite(ledVermelho, LOW);
-    
-    // PISCA O LED LARANJA QUANDO DESARMADO
-    digitalWrite(ledLaranja, (millis() / 1000) % 2);
-    
     noTone(buzzer); 
     return;
   }
@@ -101,68 +111,86 @@ void loop() {
   // Se o sistema estiver disparado (Alarme Ativo)
   if (disparado) {
     digitalWrite(ledVerde, LOW);
-    digitalWrite(ledLaranja, LOW);
     digitalWrite(ledVermelho, (millis() / 150) % 2); 
-    tone(buzzer, (millis() / 200) % 2 ? 1000 : 1500); 
+    gerenciarBuzzerCiclico(); 
     return;
   }
 
   // Se o sistema estiver armado e seguro
   digitalWrite(ledVerde, HIGH);
 
-  // 1. LEITURA DO SENSOR ULTRASSÔNICO
-  int dist = lerDistancia();
+  // 1. VERIFICAÇÃO DO SENSOR ULTRASSÔNICO
+  if (usarUltrassonico) {
+    int dist = lerDistancia();
 
-  if (dist < 60 && dist > 20) {
-    int velocidadePisca = map(dist, 20, 60, 100, 600);
-    if (millis() - timerLaranja >= velocidadePisca) {
-      digitalWrite(ledLaranja, !digitalRead(ledLaranja));
-      timerLaranja = millis();
+    if (dist < 60 && dist > 20) {
+      if (millis() - logAproximacao >= 15000) {
+        imprimirLog();
+        BT.println(" APROXIMACAO DETECTADA");
+        logAproximacao = millis();
+      }
     }
 
-    if (millis() - logAproximacao >= 15000) {
-      imprimirLog();
-      BT.println(" APROXIMACAO DETECTADA");
-      logAproximacao = millis();
+    if (dist <= 20 && dist > 0) {
+      dispararAlarme("INVASAO POR DISTANCIA");
     }
-  } else {
-    digitalWrite(ledLaranja, LOW);
   }
 
-  if (dist <= 20 && dist > 0) {
-    dispararAlarme("INVASAO POR DISTANCIA");
-  }
-
-  // 2. LEITURA DO SENSOR MAGNÉTICO
-  if (digitalRead(pinoMag) == HIGH) {
-    dispararAlarme("INVASAO MAGNETICO");
-  }
-
-  // 3. LEITURA DO SENSOR INFRAVERMELHO (PIR)
-  if (digitalRead(pinoPIR) == HIGH) {
-    dispararAlarme("INVASAO PIR");
+  // 2. VERIFICAÇÃO DO SENSOR MAGNÉTICO
+  if (usarMagnetico) {
+    if (digitalRead(pinoMag) == HIGH) {
+      dispararAlarme("INVASAO MAGNETICO");
+    }
   }
 } 
 
-// Envia o menu limpo para o App
+void gerenciarBuzzerCiclico() {
+  if (buzzerSilenciadoDefinitivo) {
+    noTone(buzzer);
+    return;
+  }
+
+  unsigned long tempoDecorrido = millis() - tempoInicioDisparo;
+
+  if (cicloBuzzer < 3) {
+    unsigned long tempoNoCicloAtual = tempoDecorrido - (cicloBuzzer * 5000);
+
+    if (tempoNoCicloAtual < 3000) {
+      tone(buzzer, (millis() / 200) % 2 ? 1000 : 1500); 
+    } 
+    else if (tempoNoCicloAtual < 5000) {
+      noTone(buzzer);
+    } 
+    else {
+      cicloBuzzer++;
+    }
+  } 
+  else {
+    noTone(buzzer);
+    buzzerSilenciadoDefinitivo = true;
+    imprimirLog();
+    BT.println(" ALARME SILENCIADO AUTOMATICAMENTE (SISTEMA SEGUE ALARMADO)");
+  }
+}
+
 void enviarMenuBluetooth() {
   BT.println("");
-  BT.println("=== SISTEMA INICIADO ===");
-  BT.println("Envie 1 para ARMAR");
+  BT.println("=== MENU DE CONTROLE ===");
+  BT.println("Envie 1 para ARMAR TODOS OS SENSORES");
+  BT.println("Envie 2 para ARMAR APENAS ULTRASSONICO");
+  BT.println("Envie 3 para ARMAR APENAS MAGNETICO");
   BT.println("Envie 0 para DESARMAR");
   BT.println("Envie m para ver este MENU");
   BT.println("");
 }
 
-// Força o envio do menu ao detectar atividade inicial na linha serial do BT
 void verificarConexaoBluetooth() {
   if (BT.available() > 0 && buscandoConexao) {
     delay(400); 
-    enviarMenuBluetooth();
+    dispararMenu = true;
     buscandoConexao = false; 
     ultimoSinalBT = millis();
   }
-  
   if (millis() - ultimoSinalBT > 10000) {
     buscandoConexao = true;
   }
@@ -173,23 +201,28 @@ void lerBluetooth() {
     ultimoSinalBT = millis();
     char comando = BT.read();
     
-    if (comando == '\n' || comando == '\r') return;
+    if (comando == '\n' || comando == '\r' || comando == ' ') return;
 
     Serial.print("Recebido Bluetooth: ");
     Serial.println(comando);
     
     if (comando == '1') {
-      armarSistema("BLUETOOTH");
-      delay(200); 
+      armarSistema("BLUETOOTH (TOTAL)", true, true);
     } 
+    else if (comando == '2') {
+      armarSistema("BLUETOOTH (SO ULTRASONICO)", true, false);
+    }
+    else if (comando == '3') {
+      armarSistema("BLUETOOTH (SO MAGNETICO)", false, true);
+    }
     else if (comando == '0') {
       desarmarSistema("BLUETOOTH");
-      delay(200); 
     }
     else if (comando == 'm' || comando == 'M' || comando == '?') {
-      enviarMenuBluetooth();
+      dispararMenu = true; 
     }
     
+    delay(100); 
     while(BT.available() > 0) { 
       BT.read(); 
     }
@@ -217,7 +250,7 @@ void verificarRFID() {
 
   if (tagValida) {
     if (!armado) {
-      armarSistema("RFID");
+      armarSistema("RFID (LOCAL)", true, true);
       tone(buzzer, 1600, 300); 
     } else {
       desarmarSistema("RFID");
@@ -225,32 +258,29 @@ void verificarRFID() {
     }
   } 
   else {
-    Serial.print("Acesso Negado para TAG: ");
-    Serial.println(conteudo);
-    
     if (!armado) {
       imprimirLog();
       BT.print(" TENTATIVA DE ACESSO NEGADA: "); BT.println(conteudo);
-      digitalWrite(ledLaranja, LOW);
       for (int i = 0; i < 3; i++) {
         digitalWrite(ledVermelho, HIGH);
-        tone(buzzer, 800, 100); 
-        delay(150);
-        digitalWrite(ledVermelho, LOW);
-        delay(100);
+        tone(buzzer, 800, 100); delay(150);
+        digitalWrite(ledVermelho, LOW); delay(100);
       }
     } else {
       dispararAlarme("TAG INVALIDA");
     }
   }
-  
   rfid.PICC_HaltA();
 }
 
-void armarSistema(String origem) {
+void armarSistema(String origem, bool ultra, bool mag) {
   if (!armado) {
     armado = true;
     disparado = false;
+    usarUltrassonico = ultra;
+    usarMagnetico = mag;
+    cicloBuzzer = 0;
+    buzzerSilenciadoDefinitivo = false;
     noTone(buzzer);
     imprimirLog();
     BT.print(" SISTEMA ARMADO VIA "); BT.println(origem);
@@ -262,7 +292,10 @@ void desarmarSistema(String origem) {
   if (armado || disparado) {
     armado = false;
     disparado = false;
-    apagarLEDs();
+    cicloBuzzer = 0;
+    buzzerSilenciadoDefinitivo = false;
+    digitalWrite(ledVerde, LOW);
+    digitalWrite(ledVermelho, LOW);
     noTone(buzzer);
     imprimirLog();
     BT.print(" SISTEMA DESARMADO VIA "); BT.println(origem);
@@ -273,6 +306,9 @@ void desarmarSistema(String origem) {
 void dispararAlarme(String motivo) {
   if (!disparado) { 
     disparado = true;
+    tempoInicioDisparo = millis(); 
+    cicloBuzzer = 0;
+    buzzerSilenciadoDefinitivo = false;
     imprimirLog();
     BT.print(" "); BT.println(motivo);
     Serial.print("ALARME DISPARADO: "); Serial.println(motivo);
@@ -303,10 +339,4 @@ int lerDistancia() {
   long duracao = pulseIn(echoPin, HIGH, 20000);
   if (duracao == 0) return 999;
   return duracao * 0.034 / 2;
-}
-
-void apagarLEDs() {
-  digitalWrite(ledVerde, LOW);
-  digitalWrite(ledLaranja, LOW);
-  digitalWrite(ledVermelho, LOW);
 }
