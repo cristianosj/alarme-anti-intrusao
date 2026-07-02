@@ -6,7 +6,7 @@ O sistema foi desenvolvido como parte de um projeto acadêmico de Engenharia no 
 
 ## 📌 Funcionalidades
 
-* **Detecção Multi-Sensor:** Monitoramento simultâneo utilizando sensores Ultrassônico (distância/aproximação), Magnético (abertura de portas/janelas) e Infravermelho/PIR (presença).
+* **Detecção Multi-Sensor:** Monitoramento simultâneo utilizando sensores Ultrassônico (distância/aproximação), Magnético (abertura de portas/janelas) .
 * **Controle de Acesso por RFID:** Arme e desarme seguro do sistema físico utilizando tags/cartões autenticados através do leitor MFRC522.
 * **Interface Bluetooth:** Menu interativo trafegado via terminal Bluetooth para comandos remotos de arme, desarme e monitoramento de logs.
 * **Indicadores Visuais e Sonoros:** Feedback em tempo real do estado do alarme utilizando LEDs dedicados (Verde: Seguro; Laranja: Alerta/Aproximação; Vermelho: Disparado) e um Buzzer sonoro.
@@ -21,7 +21,7 @@ O sistema foi desenvolvido como parte de um projeto acadêmico de Engenharia no 
 * 1x Módulo Bluetooth HC-05 (ou similar)
 * 1x Sensor Ultrassônico HC-SR04
 * 1x Sensor Magnético de Contato (Switch)
-* 3x LEDs (Verde, Laranja e Vermelho)
+* 2x LEDs (Verde e Vermelho)
 * 1x Buzzer Ativo/Passivo
 * Resistores, protoboard e jumpers para conexões
 
