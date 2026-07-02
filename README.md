@@ -20,7 +20,6 @@ O sistema foi desenvolvido como parte de um projeto acadêmico de Engenharia no 
 * 1x Leitor RFID MFRC522
 * 1x Módulo Bluetooth HC-05 (ou similar)
 * 1x Sensor Ultrassônico HC-SR04
-* 1x Sensor de Presença Infravermelho (PIR)
 * 1x Sensor Magnético de Contato (Switch)
 * 3x LEDs (Verde, Laranja e Vermelho)
 * 1x Buzzer Ativo/Passivo
